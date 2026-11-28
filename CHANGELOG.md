@@ -7,8 +7,8 @@
   not taken as a no:
   - `google_delete_event`: an event the person created and organises, without
     attendees or meeting link, not recurring, of type `default`, not cancelled,
-    and not yet ended (`end` must be given and after now; a held event is
-    history). Sent with
+    and not yet begun (`start` must be given and after now; an event that has
+    begun is history). Sent with
     `sendUpdates=none`.
   - `google_delete_task`: an open task without links, assignment or subtasks.
   - `google_delete_contact`: a `people/c...` contact with a `CONTACT` source

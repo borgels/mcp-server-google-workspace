@@ -769,6 +769,7 @@ describe('deletes', () => {
     summary: 'Tandlæge',
     creator: { self: true },
     organizer: { self: true },
+    start: { dateTime: '2099-01-02T09:00:00+01:00' },
     end: { dateTime: '2099-01-02T10:00:00+01:00' },
   };
 
@@ -793,11 +794,12 @@ describe('deletes', () => {
       { ...own, eventType: undefined },
       { ...own, status: 'cancelled' },
       { ...own, id: 'ev2' },
-      // A held event is history; an end left out is not a no.
-      { ...own, end: { dateTime: '2020-01-02T10:00:00+01:00' } },
-      { ...own, end: { date: '2020-01-02' } },
-      { ...own, end: undefined },
-      { ...own, end: { dateTime: 'soon' } },
+      // An event that has begun is history, also one still going on; a start left out is not a no.
+      { ...own, start: { dateTime: '2020-01-02T09:00:00+01:00' }, end: { dateTime: '2020-01-02T10:00:00+01:00' } },
+      { ...own, start: { dateTime: '2020-01-02T09:00:00+01:00' }, end: { dateTime: '2099-01-02T10:00:00+01:00' } },
+      { ...own, start: { date: '2020-01-02' }, end: { date: '2099-01-03' } },
+      { ...own, start: undefined },
+      { ...own, start: { dateTime: 'soon' } },
       { ...own, hangoutLink: 'https://meet.google.com/abc-defg-hij' },
       { ...own, conferenceData: { entryPoints: [] } },
     ]) {
@@ -911,16 +913,16 @@ describe('deletes', () => {
   });
 });
 
-describe('endsInFuture', () => {
-  it('counts a whole-day end from its midnight in the earliest time zone, and refuses an end it cannot read', async () => {
-    const { endsInFuture } = await import('../src/google/calendar.js');
+describe('startsInFuture', () => {
+  it('counts a whole-day start from its midnight in the earliest time zone, and refuses a start it cannot read', async () => {
+    const { startsInFuture } = await import('../src/google/calendar.js');
     const now = Date.parse('2026-11-29T12:00:00Z');
-    expect(endsInFuture({ dateTime: '2026-11-29T13:00:00Z' }, now)).toBe(true);
-    expect(endsInFuture({ dateTime: '2026-11-29T11:00:00Z' }, now)).toBe(false);
-    // The 30th has begun at UTC+14 by 10:00 UTC on the 29th, so an event ending at the start of the 30th has been held.
-    expect(endsInFuture({ date: '2026-11-30' }, now)).toBe(false);
-    expect(endsInFuture({ date: '2026-12-01' }, now)).toBe(true);
-    expect(endsInFuture({}, now)).toBe(false);
-    expect(endsInFuture(undefined, now)).toBe(false);
+    expect(startsInFuture({ dateTime: '2026-11-29T13:00:00Z' }, now)).toBe(true);
+    expect(startsInFuture({ dateTime: '2026-11-29T11:00:00Z' }, now)).toBe(false);
+    // The 30th has begun at UTC+14 by 10:00 UTC on the 29th, so a whole-day event on the 30th has begun somewhere.
+    expect(startsInFuture({ date: '2026-11-30' }, now)).toBe(false);
+    expect(startsInFuture({ date: '2026-12-01' }, now)).toBe(true);
+    expect(startsInFuture({}, now)).toBe(false);
+    expect(startsInFuture(undefined, now)).toBe(false);
   });
 });

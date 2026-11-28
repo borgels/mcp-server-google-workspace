@@ -469,7 +469,7 @@ export const GOOGLE_WORKSPACE_TOOLS: ToolDefinition[] = [
     name: 'google_delete_event',
     title: 'Delete event without attendees (Google Workspace)',
     description:
-      "Delete an event the person made and organises, without attendees. Reads it first and refuses an event with attendees (it was sent; cancel it with update_event or in Google Calendar instead), one the person did not make, a recurring event or one occurrence of it, focus time, out of office, a working location or an event from Gmail, an event with a meeting link, one that has been held or whose end is not given (a held event is history), and a cancelled one. Sent with sendUpdates=none. Google Calendar keeps a deleted event in the calendar's trash for 30 days.",
+      "Delete an event the person made and organises, without attendees. Reads it first and refuses an event with attendees (it was sent; cancel it with update_event or in Google Calendar instead), one the person did not make, a recurring event or one occurrence of it, focus time, out of office, a working location or an event from Gmail, an event with a meeting link, one that has begun or whose start is not given (an event that has begun is history), and a cancelled one. Sent with sendUpdates=none. Google Calendar keeps a deleted event in the calendar's trash for 30 days.",
     inputShape: { calendarId: optionalCalendar, eventId: eventIdSchema.describe('The event id from list_events.') },
     annotations: DELETE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,

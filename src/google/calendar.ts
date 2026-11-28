@@ -177,16 +177,15 @@ export async function updateEvent(
   return { event: after, before: Object.fromEntries(changed.map(key => [key, before[key]])) };
 }
 
-/** The latest whole-day offset (UTC+14): a whole-day end date has passed somewhere once this much before its midnight in UTC. */
+/** The earliest time zone (UTC+14): a whole day has begun somewhere this long before its midnight in UTC. */
 const EARLIEST_ZONE_MS = 14 * 60 * 60 * 1000;
 
 /**
- * Whether an event's end is given and after now: end.dateTime as an instant, or for a whole-day event end.date (the
- * day after the last day) counted from its midnight in the earliest time zone, so a day that has begun anywhere counts
- * as begun.
+ * Whether an event's start is given and after now: start.dateTime as an instant, or for a whole-day event start.date
+ * counted from its midnight in the earliest time zone, so a day that has begun anywhere counts as begun.
  */
-export function endsInFuture(end: unknown, now: number = Date.now()): boolean {
-  const e = obj(end);
+export function startsInFuture(start: unknown, now: number = Date.now()): boolean {
+  const e = obj(start);
   if (typeof e.dateTime === 'string') {
     const at = Date.parse(e.dateTime);
     return Number.isFinite(at) && at > now;
@@ -204,8 +203,8 @@ export function endsInFuture(end: unknown, now: number = Date.now()): boolean {
  * (attendeesOmitted), one the person did not both create and organise (creator.self and organizer.self must be
  * given and true), a recurring event or one occurrence of it (past occurrences are history), an event of another
  * type than `default` (focus time, out of office, working location, from Gmail; the type must be given), and one
- * that is already cancelled, one with a meeting link (hangoutLink or conferenceData), and one that has ended or
- * whose end is not given (a held event is history). Sent with sendUpdates=none. Google Calendar keeps a deleted event in the calendar's
+ * that is already cancelled, one with a meeting link (hangoutLink or conferenceData), and one that has begun or
+ * whose start is not given (an event that has begun is history). Sent with sendUpdates=none. Google Calendar keeps a deleted event in the calendar's
  * trash for 30 days.
  */
 export async function deleteEvent(client: UpstreamClient, input: { calendarId?: string; eventId: string }): Promise<unknown> {
@@ -228,8 +227,8 @@ export async function deleteEvent(client: UpstreamClient, input: { calendarId?: 
   if (event.hangoutLink !== undefined || event.conferenceData !== undefined) {
     throw new Error('Refused: the event has a meeting link, which may have been shared. Nothing was deleted.');
   }
-  if (!endsInFuture(event.end)) {
-    throw new Error('Refused: the event has been held, or its end is not given; a held event is history. Nothing was deleted.');
+  if (!startsInFuture(event.start)) {
+    throw new Error('Refused: the event has begun, or its start is not given; an event that has begun is history. Nothing was deleted.');
   }
   if (event.eventType !== 'default') {
     throw new Error('Refused: only an ordinary event is deleted here (not focus time, out of office, a working location or one from Gmail). Nothing was deleted.');
