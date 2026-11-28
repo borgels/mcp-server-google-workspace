@@ -193,6 +193,7 @@ const PLACEHOLDERS: Record<string, string> = {
   contactId: 'c42',
   taskList: '@default',
   task: 't1',
+  rowRange: "'Ark1'!2:3",
 };
 
 /** Sample input per tool, used to check each tool's declared upstream requests. */
@@ -219,7 +220,28 @@ const SAMPLE_INPUTS: Record<string, Record<string, unknown>> = {
   list_tasks: {},
   create_task: { title: 'Ring til kunden' },
   update_task: { task: 't1', completed: true },
+  delete_event: { eventId: 'ev1' },
+  delete_task: { task: 't1' },
+  delete_contact: { contact: 'people/c42' },
+  delete_sheet_rows: { spreadsheet: SHEET_ID, sheet: 'Ark1', firstRow: 2, lastRow: 3 },
 };
+
+/** Answers that let the delete tools run to their end: a record without history. */
+function deleteAnswer(url: string, method: string): unknown {
+  const path = new URL(url).pathname;
+  if (method !== 'GET') return {};
+  if (path.endsWith('/events/ev1')) {
+    return { id: 'ev1', status: 'confirmed', eventType: 'default', creator: { self: true }, organizer: { self: true } };
+  }
+  if (path.endsWith('/tasks/t1')) return { id: 't1', status: 'needsAction' };
+  if (path.endsWith('/tasks')) return { items: [] };
+  if (path.endsWith('/people/c42')) {
+    return { resourceName: 'people/c42', metadata: { sources: [{ type: 'CONTACT', id: 'c42' }] }, memberships: [] };
+  }
+  if (path.endsWith(`/spreadsheets/${SHEET_ID}`)) return { sheets: [{ properties: { sheetId: 0, title: 'Ark1' } }] };
+  if (path.includes('/values/')) return { values: [['a', 1]] };
+  return undefined;
+}
 
 describe('tool catalog', () => {
   it('lists every registered tool, matching the gateway definitions', async () => {
@@ -272,9 +294,11 @@ describe('tool catalog', () => {
     for (const entry of googleToolCatalog) {
       const input = SAMPLE_INPUTS[entry.name];
       expect(input, `sample input for ${entry.name}`).toBeDefined();
-      const fetchImpl = vi.fn(async (url: string) =>
-        String(url).startsWith(TOKEN_URL) ? Response.json(tokenAnswer()) : Response.json({ etag: '"e1"', documentId: DOC_ID, metadata: { sources: [{ type: 'CONTACT', id: 'c42', etag: '#e1' }] } }),
-      );
+      const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).startsWith(TOKEN_URL)) return Response.json(tokenAnswer());
+        const special = entry.name.startsWith('delete_') ? deleteAnswer(String(url), init?.method ?? 'GET') : undefined;
+        return Response.json(special ?? { etag: '"e1"', documentId: DOC_ID, metadata: { sources: [{ type: 'CONTACT', id: 'c42', etag: '#e1' }] } });
+      });
       const gw = createGoogleGateway({ ...APP, refreshToken: KEY_A, fetchImpl: fetchImpl as unknown as typeof fetch });
       const result = await gw.callTool(entry.name, input as GatewayJsonObject);
       expect(result.isError, texts(result).join(' ')).toBeUndefined();

@@ -1,7 +1,10 @@
 import { encodePathParam } from '../path-params.js';
 import type { UpstreamClient } from './client.js';
 
-/** Google Tasks API v1 (https://developers.google.com/workspace/tasks/reference/rest). Tasks are never deleted. */
+/**
+ * Google Tasks API v1 (https://developers.google.com/workspace/tasks/reference/rest). Only an open task without
+ * subtasks, links or an assignment is deleted (deleteTask).
+ */
 
 type Json = Record<string, unknown>;
 
@@ -81,4 +84,41 @@ export async function updateTask(
   const before = shapeTask(await client.get('tasks', path));
   const after = shapeTask(await client.patch('tasks', path, body));
   return { task: after, before: Object.fromEntries(Object.keys(body).map(key => [key, before[key]])) };
+}
+
+/** Task pages read to look for subtasks: 100 tasks a page, so up to 2,000 tasks in a list. */
+export const MAX_TASK_PAGES = 20;
+
+/**
+ * Delete an open task. Reads it first and refuses, without deleting: a task that is done or whose status is not
+ * given, one that is deleted or hidden, one with links (made from a mail, a document or a chat) or an assignment
+ * (assigned from a document or a space), and one with subtasks (every task of the list is read, done and hidden
+ * ones too, to look for one whose parent is this task; a list too long to read in full deletes nothing). A deleted
+ * task cannot be restored.
+ */
+export async function deleteTask(client: UpstreamClient, input: { taskList?: string; task: string }): Promise<unknown> {
+  const list = encodePathParam(input.taskList ?? '@default', 'taskList');
+  const path = `/lists/${list}/tasks/${encodePathParam(input.task, 'task')}`;
+  const task = obj(await client.get('tasks', path));
+  if (task.id !== input.task) throw new Error('Google did not give the task asked for. Nothing was deleted.');
+  if (task.status !== 'needsAction') throw new Error('Refused: the task is done, or its status is not given; a done task is history. Nothing was deleted.');
+  if (task.deleted === true || task.hidden === true) throw new Error('Refused: the task is already deleted or hidden. Nothing was deleted.');
+  if ((task.links !== undefined && arr(task.links).length > 0) || task.assignmentInfo !== undefined) {
+    throw new Error('Refused: the task was made from a mail, a document or a chat, or assigned to the person. Nothing was deleted.');
+  }
+  let pageToken: string | undefined;
+  for (let page = 1; ; page += 1) {
+    if (page > MAX_TASK_PAGES) throw new Error('Refused: the list has too many tasks to check for subtasks. Nothing was deleted.');
+    const answer = obj(
+      await client.get('tasks', `/lists/${list}/tasks`, { showCompleted: true, showHidden: true, showDeleted: false, maxResults: 100, pageToken }),
+    );
+    if (!Array.isArray(answer.items) && answer.items !== undefined) throw new Error('Google did not give the list of tasks. Nothing was deleted.');
+    if (arr(answer.items).some(item => obj(item).parent === input.task)) {
+      throw new Error('Refused: the task has subtasks. Nothing was deleted.');
+    }
+    pageToken = typeof answer.nextPageToken === 'string' && answer.nextPageToken !== '' ? answer.nextPageToken : undefined;
+    if (!pageToken) break;
+  }
+  await client.delete('tasks', path);
+  return { deleted: true, task: input.task, title: task.title };
 }

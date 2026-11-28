@@ -7,6 +7,7 @@ import { fileIdFrom, nextDay, withSeconds } from '../src/google/values.js';
 import {
   APP,
   CAL,
+  DEFAULT_TASKS,
   DOCS,
   EVENT,
   EVENTS,
@@ -718,14 +719,18 @@ describe('tasks', () => {
   });
 });
 
-describe('nothing can delete, share or send mail', () => {
-  it('has no tool whose name or requests delete, share, move or send', async () => {
+describe('nothing can share or send mail, and only the delete tools delete', () => {
+  it('has no tool whose name or requests share, move or send, and deletes only in the four delete tools', async () => {
     const { googleToolCatalog } = await import('../src/gateway.js');
+    const deletes = ['delete_event', 'delete_task', 'delete_contact', 'delete_sheet_rows'];
     for (const entry of googleToolCatalog) {
-      expect(entry.name).not.toMatch(/delete|remove|trash|share|send|move|clear/);
+      const isDelete = deletes.includes(entry.name);
+      expect(entry.riskLevel === 'destructive', entry.name).toBe(isDelete);
+      if (!isDelete) expect(entry.name).not.toMatch(/delete|remove|trash|share|send|move|clear/);
       for (const op of entry.upstream) {
-        expect(op.method).not.toBe('DELETE');
-        expect(op.path).not.toMatch(/acl|permissions|send|move|clear|delete|batchDelete/i);
+        if (!isDelete) expect(op.method).not.toBe('DELETE');
+        expect(op.path).not.toMatch(/acl|permissions|send|move|clear|batchDelete/i);
+        if (!isDelete) expect(op.path).not.toMatch(/delete/i);
       }
     }
   });
@@ -752,5 +757,140 @@ describe('the gateway with the app and the refresh token', () => {
       expect(() => createGoogleGateway({ ...APP, refreshToken: APP.clientSecret })).toThrow(/key was refused/);
       expect(() => createGoogleGateway({ ...APP, refreshToken: REFRESH })).not.toThrow();
     });
+  });
+});
+
+describe('deletes', () => {
+  const EV = `${EVENTS}/ev1`;
+  const own = { id: 'ev1', status: 'confirmed', eventType: 'default', summary: 'Tandlæge', creator: { self: true }, organizer: { self: true } };
+
+  it('delete an event the person made without attendees, with sendUpdates=none', async () => {
+    const { result, calls } = await call({ [`GET ${EV}`]: { body: own }, [`DELETE ${EV}`]: { raw: '', status: 204 } }, 'delete_event', { eventId: 'ev1' });
+    expect(result.isError, result.content[0]?.text).toBeUndefined();
+    expect(result.structuredContent).toEqual({ deleted: true, eventId: 'ev1', summary: 'Tandlæge' });
+    expect(calls.map(c => c.method)).toEqual(['GET', 'DELETE']);
+    expect(query(calls[1]!.url)).toEqual({ sendUpdates: 'none' });
+  });
+
+  it('refuse an event with attendees, not their own, recurring, of another type or cancelled, and delete nothing', async () => {
+    for (const event of [
+      { ...own, attendees: [{ email: 'bo@example.dk' }] },
+      { ...own, attendeesOmitted: true },
+      { ...own, attendees: 'x' },
+      { ...own, organizer: { email: 'bo@example.dk' } },
+      { ...own, creator: {} },
+      { ...own, recurringEventId: 'r1' },
+      { ...own, recurrence: ['RRULE:FREQ=WEEKLY'] },
+      { ...own, eventType: 'outOfOffice' },
+      { ...own, eventType: undefined },
+      { ...own, status: 'cancelled' },
+      { ...own, id: 'ev2' },
+    ]) {
+      const { result, calls } = await call({ [`GET ${EV}`]: { body: event }, [`DELETE ${EV}`]: { raw: '', status: 204 } }, 'delete_event', { eventId: 'ev1' });
+      expect(result.isError, JSON.stringify(event)).toBe(true);
+      expect(calls.some(c => c.method === 'DELETE')).toBe(false);
+    }
+  });
+
+  const T = `${DEFAULT_TASKS}/t1`;
+  const task = { id: 't1', status: 'needsAction', title: 'Ring' };
+
+  it('delete an open task without subtasks, after reading every task of the list', async () => {
+    const { result, calls } = await call(
+      { [`GET ${T}`]: { body: task }, [`GET ${DEFAULT_TASKS}`]: { body: { items: [task, { id: 't2', status: 'completed' }] } }, [`DELETE ${T}`]: { raw: '', status: 204 } },
+      'delete_task',
+      { task: 't1' },
+    );
+    expect(result.isError, result.content[0]?.text).toBeUndefined();
+    expect(result.structuredContent).toEqual({ deleted: true, task: 't1', title: 'Ring' });
+    expect(query(calls[1]!.url)).toMatchObject({ showCompleted: 'true', showHidden: 'true' });
+  });
+
+  it('refuse a done, linked, assigned or parent task, or a list it cannot read, and delete nothing', async () => {
+    const cases: Array<[unknown, unknown]> = [
+      [{ ...task, status: 'completed' }, { items: [] }],
+      [{ id: 't1', title: 'Ring' }, { items: [] }],
+      [{ ...task, links: [{ type: 'email', link: 'https://mail.google.com/x' }] }, { items: [] }],
+      [{ ...task, assignmentInfo: { surfaceType: 'DOCUMENT' } }, { items: [] }],
+      [{ ...task, deleted: true }, { items: [] }],
+      [task, { items: [{ id: 't3', parent: 't1', status: 'completed' }] }],
+      [task, { items: 'x' }],
+    ];
+    for (const [current, list] of cases) {
+      const { result, calls } = await call(
+        { [`GET ${T}`]: { body: current }, [`GET ${DEFAULT_TASKS}`]: { body: list }, [`DELETE ${T}`]: { raw: '', status: 204 } },
+        'delete_task',
+        { task: 't1' },
+      );
+      expect(result.isError, JSON.stringify([current, list])).toBe(true);
+      expect(calls.some(c => c.method === 'DELETE')).toBe(false);
+    }
+  });
+
+  const C = `${PEOPLE}/people/c42`;
+  const contact = {
+    resourceName: 'people/c42',
+    names: [{ displayName: 'Anna Berg' }],
+    metadata: { sources: [{ type: 'CONTACT', id: 'c42' }] },
+    memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/myContacts' } }],
+  };
+
+  it('delete a contact of the person’s own without a label', async () => {
+    const { result, calls } = await call({ [`GET ${C}`]: { body: contact }, [`DELETE ${C}:deleteContact`]: { body: {} } }, 'delete_contact', { contact: 'people/c42' });
+    expect(result.isError, result.content[0]?.text).toBeUndefined();
+    expect(result.structuredContent).toEqual({ deleted: true, contact: 'people/c42', name: 'Anna Berg' });
+    expect(query(calls[0]!.url).personFields).toBe('names,metadata,memberships');
+  });
+
+  it('refuse a contact with a label, not their own, or without sources or memberships, and delete nothing', async () => {
+    for (const current of [
+      { ...contact, memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/abc' } }] },
+      { ...contact, metadata: { sources: [{ type: 'PROFILE', id: '1' }] } },
+      { ...contact, metadata: {} },
+      { resourceName: 'people/c42', metadata: contact.metadata },
+      { ...contact, metadata: { ...contact.metadata, deleted: true } },
+      { ...contact, resourceName: 'people/c43' },
+    ]) {
+      const { result, calls } = await call({ [`GET ${C}`]: { body: current }, [`DELETE ${C}:deleteContact`]: { body: {} } }, 'delete_contact', { contact: 'people/c42' });
+      expect(result.isError, JSON.stringify(current)).toBe(true);
+      expect(calls.some(c => c.method === 'DELETE')).toBe(false);
+    }
+    // A directory entry or the person's own profile is not a contact id.
+    expect((await call({}, 'delete_contact', { contact: 'people/me' })).result.isError).toBe(true);
+  });
+
+  it('delete rows of a sheet with one deleteDimension, answering with the values before', async () => {
+    const range = encodeURIComponent("'Ark 1'!2:3");
+    const { result, calls } = await call(
+      {
+        [`GET ${SHEETS}/spreadsheets/${SHEET_ID}`]: { body: { sheets: [{ properties: { sheetId: 7, title: 'Ark 1' } }] } },
+        [`GET ${SHEETS}/spreadsheets/${SHEET_ID}/values/${range}`]: { body: { values: [['a', 1], ['b', 2]] } },
+        [`POST ${SHEETS}/spreadsheets/${SHEET_ID}:batchUpdate`]: { body: { spreadsheetId: SHEET_ID, replies: [{}] } },
+      },
+      'delete_sheet_rows',
+      { spreadsheet: SHEET_ID, sheet: 'Ark 1', firstRow: 2, lastRow: 3 },
+    );
+    expect(result.isError, result.content[0]?.text).toBeUndefined();
+    expect(result.structuredContent).toEqual({ deleted: true, sheet: 'Ark 1', firstRow: 2, lastRow: 3, before: [['a', 1], ['b', 2]] });
+    expect(calls[2]!.body).toEqual({ requests: [{ deleteDimension: { range: { sheetId: 7, dimension: 'ROWS', startIndex: 1, endIndex: 3 } } }] });
+  });
+
+  it('refuse rows of a sheet that is not there, a range turned around or too long, and delete nothing', async () => {
+    const meta = { [`GET ${SHEETS}/spreadsheets/${SHEET_ID}`]: { body: { sheets: [{ properties: { sheetId: 7, title: 'Ark 1' } }] } } };
+    for (const input of [
+      { spreadsheet: SHEET_ID, sheet: 'Ark 2', firstRow: 2, lastRow: 3 },
+      { spreadsheet: SHEET_ID, sheet: 'Ark 1', firstRow: 3, lastRow: 2 },
+      { spreadsheet: SHEET_ID, sheet: 'Ark 1', firstRow: 1, lastRow: 600 },
+    ]) {
+      const { result, calls } = await call(meta, 'delete_sheet_rows', input);
+      expect(result.isError, JSON.stringify(input)).toBe(true);
+      expect(calls.some(c => c.method === 'POST')).toBe(false);
+    }
+  });
+
+  it('are off when writes are off, and nothing is read or deleted', async () => {
+    const { gw, fetchImpl } = gateway({});
+    expect((await gw.callTool('delete_event', { eventId: 'ev1' })).isError).toBe(true);
+    expect(apiCalls(fetchImpl)).toEqual([]);
   });
 });

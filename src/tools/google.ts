@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod/v4';
 import {
+  DELETE_TOOL_ANNOTATIONS,
   READ_TOOL_ANNOTATIONS,
   UNTRUSTED_CONTENT_NOTE,
   UNTRUSTED_RESULT_NOTE,
@@ -10,11 +11,11 @@ import { assertAuditLogWritable, auditTarget, newRequestId, writeAuditEvent } fr
 import { readOnlyClient, type GoogleService, type UpstreamClient } from '../google/client.js';
 import { formatUnknownError, type SecretRedactor } from '../errors.js';
 import { checkConnection } from '../google/account.js';
-import { createEvent, getEvent, listCalendars, listEvents, updateEvent } from '../google/calendar.js';
-import { createContact, listContacts, searchContacts, updateContact } from '../google/contacts.js';
+import { createEvent, deleteEvent, getEvent, listCalendars, listEvents, updateEvent } from '../google/calendar.js';
+import { createContact, deleteContact, listContacts, searchContacts, updateContact } from '../google/contacts.js';
 import { appendText, createDocument, getDocument } from '../google/docs.js';
-import { appendRows, createSpreadsheet, getSpreadsheet, readRange, updateRange } from '../google/sheets.js';
-import { createTask, listTaskLists, listTasks, updateTask } from '../google/tasks.js';
+import { appendRows, createSpreadsheet, deleteSheetRows, getSpreadsheet, MAX_DELETE_ROWS, readRange, updateRange } from '../google/sheets.js';
+import { createTask, deleteTask, listTaskLists, listTasks, updateTask } from '../google/tasks.js';
 import {
   calendarIdSchema,
   cellSchema,
@@ -33,7 +34,7 @@ import {
 } from '../google/values.js';
 import { checkInputPolicy, checkToolPolicy, isToolDisabled, redactInScope, runInCallScope, validatePolicyConfig } from '../google/policy.js';
 
-type ToolAnnotations = typeof READ_TOOL_ANNOTATIONS | typeof WRITE_TOOL_ANNOTATIONS;
+type ToolAnnotations = typeof READ_TOOL_ANNOTATIONS | typeof WRITE_TOOL_ANNOTATIONS | typeof DELETE_TOOL_ANNOTATIONS;
 
 /**
  * One upstream request a tool may make: `read` or `write`, the Google API,
@@ -45,7 +46,7 @@ export interface UpstreamOperation {
   access: 'read' | 'write';
   /** The Google API (client.ts, SERVICES); the path is relative to its root URL. */
   service: GoogleService;
-  method: 'GET' | 'POST' | 'PATCH' | 'PUT';
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   path: string;
 }
 
@@ -461,6 +462,77 @@ export const GOOGLE_WORKSPACE_TOOLS: ToolDefinition[] = [
       { access: 'write', service: 'tasks', method: 'PATCH', path: '/lists/{taskList}/tasks/{task}' },
     ],
     handler: async (client, input) => updateTask(client, input),
+  }),
+
+  // Deletes. Each reads the record first and refuses one with history; marked destructive.
+  defineTool({
+    name: 'google_delete_event',
+    title: 'Delete event without attendees (Google Workspace)',
+    description:
+      "Delete an event the person made and organises, without attendees. Reads it first and refuses an event with attendees (it was sent; cancel it with update_event or in Google Calendar instead), one the person did not make, a recurring event or one occurrence of it, focus time, out of office, a working location or an event from Gmail, and a cancelled one. Sent with sendUpdates=none. Google Calendar keeps a deleted event in the calendar's trash for 30 days.",
+    inputShape: { calendarId: optionalCalendar, eventId: eventIdSchema.describe('The event id from list_events.') },
+    annotations: DELETE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Deleted the event.',
+    upstream: [
+      { access: 'read', service: 'calendar', method: 'GET', path: '/calendars/{calendarId}/events/{eventId}' },
+      { access: 'write', service: 'calendar', method: 'DELETE', path: '/calendars/{calendarId}/events/{eventId}' },
+    ],
+    handler: async (client, input) => deleteEvent(client, input),
+  }),
+  defineTool({
+    name: 'google_delete_task',
+    title: 'Delete open task (Google Workspace)',
+    description:
+      'Delete an open task. This cannot be undone. Reads it first and refuses a task that is done, has subtasks, was made from a mail, a document or a chat, or was assigned to the person.',
+    inputShape: {
+      taskList: taskIdSchema.optional().describe('The task list: `@default` (default) or an id from list_task_lists.'),
+      task: taskIdSchema.describe('The task id from list_tasks.'),
+    },
+    annotations: DELETE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Deleted the task.',
+    upstream: [
+      { access: 'read', service: 'tasks', method: 'GET', path: '/lists/{taskList}/tasks/{task}' },
+      { access: 'read', service: 'tasks', method: 'GET', path: '/lists/{taskList}/tasks' },
+      { access: 'write', service: 'tasks', method: 'DELETE', path: '/lists/{taskList}/tasks/{task}' },
+    ],
+    handler: async (client, input) => deleteTask(client, input),
+  }),
+  defineTool({
+    name: 'google_delete_contact',
+    title: 'Delete contact (Google Workspace)',
+    description:
+      "Delete a contact of the person's own. Reads it first and refuses one the person does not keep as a contact (such as a directory entry) and one with a label. Only the contact goes; a Google account it shows stays. Google Contacts keeps deleted contacts in its trash for 30 days.",
+    inputShape: { contact: contactSchema },
+    annotations: DELETE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Deleted the contact.',
+    upstream: [
+      { access: 'read', service: 'people', method: 'GET', path: '/people/{contactId}' },
+      { access: 'write', service: 'people', method: 'DELETE', path: '/people/{contactId}:deleteContact' },
+    ],
+    handler: async (client, input) => deleteContact(client, input),
+  }),
+  defineTool({
+    name: 'google_delete_sheet_rows',
+    title: 'Delete rows of a sheet (Google Workspace)',
+    description: `Delete whole rows of a sheet, firstRow to lastRow (counted from 1, at most ${MAX_DELETE_ROWS}); the rows below move up. The answer has the rows' values before (before), so they can be put back, and the spreadsheet's version history keeps them too. Nothing else in the spreadsheet changes.`,
+    inputShape: {
+      spreadsheet: fileSchema('spreadsheets'),
+      sheet: lineSchema(200).describe('The name of the sheet (tab), from get_spreadsheet.'),
+      firstRow: z.number().int().min(1).max(10_000_000).describe('The first row to delete, counted from 1.'),
+      lastRow: z.number().int().min(1).max(10_000_000).describe('The last row to delete.'),
+    },
+    annotations: DELETE_TOOL_ANNOTATIONS,
+    returnsUpstreamContent: true,
+    summary: 'Deleted rows.',
+    upstream: [
+      { access: 'read', service: 'sheets', method: 'GET', path: '/spreadsheets/{spreadsheetId}' },
+      { access: 'read', service: 'sheets', method: 'GET', path: '/spreadsheets/{spreadsheetId}/values/{rowRange}' },
+      { access: 'write', service: 'sheets', method: 'POST', path: '/spreadsheets/{spreadsheetId}:batchUpdate' },
+    ],
+    handler: async (client, input) => deleteSheetRows(client, input),
   }),
 ];
 

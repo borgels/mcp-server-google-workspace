@@ -176,3 +176,36 @@ export async function updateEvent(
   const changed = Object.keys(body);
   return { event: after, before: Object.fromEntries(changed.map(key => [key, before[key]])) };
 }
+
+/**
+ * Delete an event the person made and organises, without attendees. Reads the full event first and refuses, without
+ * deleting: an event with attendees (it was sent; cancel it instead), one whose attendees Google left out
+ * (attendeesOmitted), one the person did not both create and organise (creator.self and organizer.self must be
+ * given and true), a recurring event or one occurrence of it (past occurrences are history), an event of another
+ * type than `default` (focus time, out of office, working location, from Gmail; the type must be given), and one
+ * that is already cancelled. Sent with sendUpdates=none. Google Calendar keeps a deleted event in the calendar's
+ * trash for 30 days.
+ */
+export async function deleteEvent(client: UpstreamClient, input: { calendarId?: string; eventId: string }): Promise<unknown> {
+  const calendarId = calendarPath(input.calendarId ?? 'primary');
+  const path = `/calendars/${calendarId}/events/${encodePathParam(input.eventId, 'eventId')}`;
+  const event = obj(await client.get('calendar', path));
+  if (event.id !== input.eventId) throw new Error('Google did not give the event asked for. Nothing was deleted.');
+  if (event.status !== 'confirmed' && event.status !== 'tentative') {
+    throw new Error('Refused: the event is cancelled or its status is not given. Nothing was deleted.');
+  }
+  if (event.attendeesOmitted === true || (event.attendees !== undefined && (!Array.isArray(event.attendees) || event.attendees.length > 0))) {
+    throw new Error('Refused: the event has attendees, so it was sent to them. Cancel it instead. Nothing was deleted.');
+  }
+  if (obj(event.creator).self !== true || obj(event.organizer).self !== true) {
+    throw new Error('Refused: only an event the person made and organises is deleted here. Nothing was deleted.');
+  }
+  if (event.recurringEventId !== undefined || event.recurrence !== undefined) {
+    throw new Error('Refused: a recurring event, or one occurrence of it, is not deleted here; its past occurrences are history. Nothing was deleted.');
+  }
+  if (event.eventType !== 'default') {
+    throw new Error('Refused: only an ordinary event is deleted here (not focus time, out of office, a working location or one from Gmail). Nothing was deleted.');
+  }
+  await client.delete('calendar', path, { sendUpdates: 'none' });
+  return { deleted: true, eventId: input.eventId, summary: event.summary };
+}

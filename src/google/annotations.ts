@@ -10,12 +10,25 @@ export const READ_TOOL_ANNOTATIONS = {
  * task, add rows or text, or change fields of an event, a range, a contact or
  * a task. Each can be undone in Google (a change answers with the values
  * before it), so none is marked destructive; repeating a create makes a
- * duplicate. Deletion is not offered at all: the client has no DELETE.
+ * duplicate.
  */
 export const WRITE_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: false,
+  openWorldHint: true,
+} as const;
+
+/**
+ * Delete tools: an event the person made without attendees, an open task
+ * without subtasks or links, a contact of the person's own, and rows of a
+ * sheet. Each reads the record first and refuses one with history. Marked
+ * destructive, so a host treats each call as a deletion.
+ */
+export const DELETE_TOOL_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: true,
   openWorldHint: true,
 } as const;
 

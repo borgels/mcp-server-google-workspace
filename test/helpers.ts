@@ -67,7 +67,8 @@ export function stubFetch(routes: Record<string, Stub>) {
       });
     }
     if (stub.raw !== undefined) {
-      return new Response(stub.raw, { status: stub.status ?? 200, headers: { 'content-type': 'text/plain' } });
+      // A 204 has no body at all, as Google sends it for a delete.
+      return new Response(stub.status === 204 ? null : stub.raw, { status: stub.status ?? 200, headers: { 'content-type': 'text/plain' } });
     }
     return new Response(JSON.stringify(stub.body), {
       status: stub.status ?? 200,
