@@ -64,7 +64,7 @@ export interface GoogleClientOptions {
 
 export type QueryValue = string | number | boolean | null | undefined;
 
-type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT';
+type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 /** The header that carries the access token ("Authorization: Bearer ..."); error text redaction follows it. */
 export const API_KEY_HEADER = 'Authorization';
@@ -115,11 +115,13 @@ const ID = '[A-Za-z0-9_@.#%+-]{1,1024}';
 /**
  * The only writes the client sends: service, method and path (relative to the
  * service's root, percent-encoded as sent). Anything else is refused before a
- * token is put in a header, whatever a tool or a policy says. There is no
- * DELETE and no method for one: nothing is deleted, shared, sent by mail or
- * moved to another owner.
+ * token is put in a header, whatever a tool or a policy says. Nothing is
+ * shared, sent by mail or moved to another owner. The deletes are the four
+ * the delete tools make, each after the tool has read the record and found it
+ * has no history: an event, a task, a contact, and rows of a sheet (a
+ * spreadsheet batchUpdate whose body the tool fixes to one deleteDimension).
  */
-export const ALLOWED_WRITES: ReadonlyArray<{ service: GoogleService; method: 'POST' | 'PATCH' | 'PUT'; path: RegExp }> = [
+export const ALLOWED_WRITES: ReadonlyArray<{ service: GoogleService; method: 'POST' | 'PATCH' | 'PUT' | 'DELETE'; path: RegExp }> = [
   { service: 'calendar', method: 'POST', path: new RegExp(`^/calendars/${ID}/events$`) },
   { service: 'calendar', method: 'PATCH', path: new RegExp(`^/calendars/${ID}/events/${ID}$`) },
   { service: 'sheets', method: 'POST', path: /^\/spreadsheets$/ },
@@ -131,6 +133,10 @@ export const ALLOWED_WRITES: ReadonlyArray<{ service: GoogleService; method: 'PO
   { service: 'people', method: 'PATCH', path: /^\/people\/[A-Za-z0-9_-]{1,200}:updateContact$/ },
   { service: 'tasks', method: 'POST', path: new RegExp(`^/lists/${ID}/tasks$`) },
   { service: 'tasks', method: 'PATCH', path: new RegExp(`^/lists/${ID}/tasks/${ID}$`) },
+  { service: 'calendar', method: 'DELETE', path: new RegExp(`^/calendars/${ID}/events/${ID}$`) },
+  { service: 'tasks', method: 'DELETE', path: new RegExp(`^/lists/${ID}/tasks/${ID}$`) },
+  { service: 'people', method: 'DELETE', path: /^\/people\/c[0-9]{1,30}:deleteContact$/ },
+  { service: 'sheets', method: 'POST', path: /^\/spreadsheets\/[A-Za-z0-9_-]{10,200}:batchUpdate$/ },
 ];
 
 /** An access token is renewed this long before it expires. */
@@ -195,6 +201,8 @@ export interface UpstreamClient {
   post<T>(service: GoogleService, path: string, body?: unknown, query?: Record<string, QueryValue>): Promise<T>;
   patch<T>(service: GoogleService, path: string, body?: unknown, query?: Record<string, QueryValue>): Promise<T>;
   put<T>(service: GoogleService, path: string, body?: unknown, query?: Record<string, QueryValue>): Promise<T>;
+  /** A DELETE; only the paths in ALLOWED_WRITES are sent. */
+  delete<T>(service: GoogleService, path: string, query?: Record<string, QueryValue>): Promise<T>;
 }
 
 /**
@@ -213,6 +221,7 @@ export function readOnlyClient(client: UpstreamClient, toolName: string): Upstre
     post: refuse('POST'),
     patch: refuse('PATCH'),
     put: refuse('PUT'),
+    delete: refuse('DELETE'),
   };
 }
 
@@ -313,6 +322,10 @@ export class GoogleClient implements UpstreamClient {
 
   async put<T>(service: GoogleService, path: string, body?: unknown, query?: Record<string, QueryValue>): Promise<T> {
     return this.request<T>('PUT', service, path, query, body);
+  }
+
+  async delete<T>(service: GoogleService, path: string, query?: Record<string, QueryValue>): Promise<T> {
+    return this.request<T>('DELETE', service, path, query);
   }
 
   buildUrl(service: GoogleService, path: string, query?: Record<string, QueryValue>): string {
@@ -440,6 +453,10 @@ export class GoogleClient implements UpstreamClient {
       const sent = new URL(url).pathname.slice(new URL(`${SERVICES[service]}/`).pathname.length - 1);
       if (!ALLOWED_WRITES.some(entry => entry.service === service && entry.method === method && entry.path.test(sent))) {
         throw new Error(`Refused: ${method} to that Google path is not among the writes this server sends.`);
+      }
+      // A spreadsheet batchUpdate carries only one deleteDimension of rows: no other change can ride on it.
+      if (service === 'sheets' && sent.endsWith(':batchUpdate') && !isRowDelete(body)) {
+        throw new Error('Refused: a spreadsheet batchUpdate here only deletes rows.');
       }
     }
     // A 401 means the access token was not accepted and nothing was done: renew it once and send again.
@@ -737,4 +754,18 @@ async function readResponseBody(response: Response, maxBytes: number): Promise<u
   } catch {
     return text;
   }
+}
+
+/** Whether a spreadsheet batchUpdate body is exactly one deleteDimension of rows, with nothing else in it. */
+export function isRowDelete(body: unknown): boolean {
+  const keys = (value: unknown): string[] =>
+    value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value).sort() : [];
+  const b = body as { requests?: unknown };
+  if (keys(body).join() !== 'requests' || !Array.isArray(b.requests) || b.requests.length !== 1) return false;
+  const request = b.requests[0] as { deleteDimension?: { range?: Record<string, unknown> } };
+  if (keys(request).join() !== 'deleteDimension' || keys(request.deleteDimension).join() !== 'range') return false;
+  const range = request.deleteDimension!.range!;
+  if (keys(range).join() !== 'dimension,endIndex,sheetId,startIndex' || range.dimension !== 'ROWS') return false;
+  const int = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return int(range.sheetId) && int(range.startIndex) && int(range.endIndex) && (range.endIndex as number) > (range.startIndex as number);
 }

@@ -149,14 +149,14 @@ describe('write gate beyond annotations', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('refuses a write outside the fixed list, and any DELETE, before a token is fetched', async () => {
+  it('refuses a write outside the fixed list, and any other DELETE, before a token is fetched', async () => {
     const fetchImpl = vi.fn(async () => new Response('{}', { headers: { 'content-type': 'application/json' } }));
     const client = makeClient(fetchImpl);
     await expect(client.post('calendar', '/calendars/primary/events/e1/move', {})).rejects.toThrow(/not among the writes/);
     await expect(client.post('calendar', '/calendars/primary/acl', { role: 'reader' })).rejects.toThrow(/not among the writes/);
     await expect(client.put('sheets', '/spreadsheets/1AbCdEfGhIjKlMnOp', {})).rejects.toThrow(/not among the writes/);
     await expect(client.post('people', '/people:batchDeleteContacts', {})).rejects.toThrow(/not among the writes/);
-    expect('delete' in client).toBe(false);
+    await expect(client.delete('calendar', '/calendars/primary')).rejects.toThrow(/not among the writes/);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -186,8 +186,9 @@ describe('gateway export', () => {
   it('exposes tools without the prefix and with valid JSON Schemas', () => {
     for (const tool of googleGatewayTools) {
       expect(tool.name.startsWith('google_'), tool.name).toBe(false);
-      // Nothing here deletes or cannot be undone: reads, and writes that answer with the values before.
-      expect(['read', 'write'], tool.name).toContain(tool.riskLevel);
+      // Reads, writes that answer with the values before, and the delete tools.
+      expect(['read', 'write', 'destructive'], tool.name).toContain(tool.riskLevel);
+      if (tool.riskLevel === 'destructive') expect(tool.name.startsWith('delete_'), tool.name).toBe(true);
       expect(tool.enabledByDefault, tool.name).toBe(tool.riskLevel === 'read');
     }
     expect(googleGatewayTools.filter(t => t.riskLevel === 'write').map(t => t.name).sort()).toEqual([
@@ -202,6 +203,12 @@ describe('gateway export', () => {
       'update_event',
       'update_range',
       'update_task',
+    ]);
+    expect(googleGatewayTools.filter(t => t.riskLevel === 'destructive').map(t => t.name)).toEqual([
+      'delete_event',
+      'delete_task',
+      'delete_contact',
+      'delete_sheet_rows',
     ]);
     const ajv = new Ajv({ strict: true });
     for (const tool of googleGatewayTools) {

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0
+
+- Four delete tools, annotated destructive (`riskLevel: 'destructive'`), each
+  reading the record first and refusing one with history; a field left out is
+  not taken as a no:
+  - `google_delete_event`: an event the person created and organises, without
+    attendees or meeting link, not recurring, of type `default`, not cancelled,
+    and not yet begun (`start` must be given and after now; an event that has
+    begun is history). Sent with
+    `sendUpdates=none`.
+  - `google_delete_task`: an open task without links, assignment or subtasks.
+  - `google_delete_contact`: a `people/c...` contact with a `CONTACT` source
+    and no label other than My contacts or Starred.
+  - `google_delete_sheet_rows`: rows of a sheet, chosen by number, answering
+    with the values before (formulas as formulas).
+- The fixed list of writes gains DELETE of one event, one task and one
+  contact, and the spreadsheet `batchUpdate`, which the client only sends with
+  exactly one `deleteDimension` of rows. `UpstreamClient.delete` is new; the
+  read-only view refuses it.
+
 ## 0.5.1
 
 - `google_create_event` and `google_update_event` place a time without an

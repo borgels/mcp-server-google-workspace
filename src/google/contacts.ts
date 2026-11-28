@@ -211,3 +211,34 @@ export async function updateContact(client: UpstreamClient, input: ContactFields
   const was = currentOf(current);
   return { contact: shapePerson(updated), before: Object.fromEntries(masks.map(mask => [MASK_TO_BEFORE[mask], was[mask as keyof Current]])) };
 }
+
+/** The groups every contact of the person's own may be in; any other label ties it to other contacts. */
+const SYSTEM_GROUPS = new Set(['contactGroups/myContacts', 'contactGroups/starred']);
+
+/**
+ * Delete a contact of the person's own. Reads it first, with its sources and group memberships, and refuses, without
+ * deleting: one that is not a contact the person keeps (a `people/c...` resource with a CONTACT source), and one in
+ * a label the person or the company made (labels tie it to other contacts). Both lists must be given; a list left
+ * out is not taken as empty. Only the contact is deleted; a Google account or a directory entry it shows stays.
+ * Google Contacts keeps deleted contacts in its trash for 30 days; this server cannot restore it.
+ */
+export async function deleteContact(client: UpstreamClient, input: { contact: string }): Promise<unknown> {
+  const id = contactId(input.contact);
+  if (!/^c[0-9]{1,30}$/.test(id)) throw new Error('Refused: only a contact of the person’s own (people/c...) is deleted here. Nothing was deleted.');
+  const person = obj(await client.get('people', `/people/${encodePathParam(id, 'contact')}`, { personFields: 'names,metadata,memberships' }));
+  if (person.resourceName !== `people/${id}`) throw new Error('Google did not give the contact asked for. Nothing was deleted.');
+  const metadata = obj(person.metadata);
+  if (!Array.isArray(metadata.sources) || !Array.isArray(person.memberships)) {
+    throw new Error('Google did not give the contact’s sources and labels, so it could not be checked. Nothing was deleted.');
+  }
+  if (metadata.deleted === true) throw new Error('Refused: the contact is already deleted. Nothing was deleted.');
+  if (!metadata.sources.some(source => obj(source).type === 'CONTACT')) {
+    throw new Error('Refused: it is not a contact the person keeps. Nothing was deleted.');
+  }
+  const groups = person.memberships.map(m => obj(obj(m).contactGroupMembership).contactGroupResourceName);
+  if (groups.some(group => typeof group !== 'string' || !SYSTEM_GROUPS.has(group))) {
+    throw new Error('Refused: the contact has a label, which ties it to other contacts. Nothing was deleted.');
+  }
+  await client.delete('people', `/people/${encodePathParam(id, 'contact')}:deleteContact`);
+  return { deleted: true, contact: `people/${id}`, name: obj(arr(person.names)[0]).displayName };
+}

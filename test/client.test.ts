@@ -203,7 +203,6 @@ describe('the fixed list of writes', () => {
       ['calendar', 'post', '/calendars/primary/events/quickAdd'],
       ['calendar', 'post', '/calendars/primary/clear'],
       ['calendar', 'patch', '/calendars/primary'],
-      ['sheets', 'post', '/spreadsheets/1AbCdEfGhIjKlMnOp:batchUpdate'],
       ['sheets', 'post', '/spreadsheets/1AbCdEfGhIjKlMnOp/values/A1:clear'],
       ['sheets', 'post', '/spreadsheets/1AbCdEfGhIjKlMnOp/values:batchClear'],
       ['people', 'post', '/people:batchDeleteContacts'],
@@ -217,7 +216,38 @@ describe('the fixed list of writes', () => {
       await expect(client[method](service, path, {}), `${method} ${service} ${path}`).rejects.toThrow(/not among the writes/);
     }
     expect(fetchImpl).toHaveBeenCalledTimes(9);
-    expect('delete' in client).toBe(false);
+
+    // The four deletes of the delete tools, and no other.
+    await client.delete('calendar', '/calendars/primary/events/e1');
+    await client.delete('tasks', '/lists/%40default/tasks/t1');
+    await client.delete('people', '/people/c123:deleteContact');
+    const rows = { requests: [{ deleteDimension: { range: { sheetId: 0, dimension: 'ROWS', startIndex: 1, endIndex: 3 } } }] };
+    await client.post('sheets', '/spreadsheets/1AbCdEfGhIjKlMnOp:batchUpdate', rows);
+    expect(fetchImpl).toHaveBeenCalledTimes(13);
+    for (const [service, path] of [
+      ['calendar', '/calendars/primary'],
+      ['calendar', '/calendars/primary/acl/r1'],
+      ['tasks', '/users/@me/lists/l1'],
+      ['people', '/contactGroups/g1'],
+      ['people', '/people/me:deleteContact'],
+      ['sheets', '/spreadsheets/1AbCdEfGhIjKlMnOp'],
+      ['docs', '/documents/1AbCdEfGhIjKlMnOp'],
+    ] as const) {
+      await expect(client.delete(service, path), `${service} ${path}`).rejects.toThrow(/not among the writes/);
+    }
+    // A spreadsheet batchUpdate with anything but one row delete is refused.
+    for (const body of [
+      {},
+      { requests: [] },
+      { requests: [{ deleteSheet: { sheetId: 0 } }] },
+      { requests: [{ deleteDimension: { range: { sheetId: 0, dimension: 'COLUMNS', startIndex: 0, endIndex: 1 } } }] },
+      { requests: [rows.requests[0], rows.requests[0]] },
+      { requests: [{ deleteDimension: { range: { sheetId: 0, dimension: 'ROWS', startIndex: 3, endIndex: 1 } } }] },
+      { ...rows, includeSpreadsheetInResponse: true },
+    ]) {
+      await expect(client.post('sheets', '/spreadsheets/1AbCdEfGhIjKlMnOp:batchUpdate', body), JSON.stringify(body)).rejects.toThrow(/only deletes rows/);
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(13);
   });
 });
 
