@@ -177,13 +177,35 @@ export async function updateEvent(
   return { event: after, before: Object.fromEntries(changed.map(key => [key, before[key]])) };
 }
 
+/** The latest whole-day offset (UTC+14): a whole-day end date has passed somewhere once this much before its midnight in UTC. */
+const EARLIEST_ZONE_MS = 14 * 60 * 60 * 1000;
+
+/**
+ * Whether an event's end is given and after now: end.dateTime as an instant, or for a whole-day event end.date (the
+ * day after the last day) counted from its midnight in the earliest time zone, so a day that has begun anywhere counts
+ * as begun.
+ */
+export function endsInFuture(end: unknown, now: number = Date.now()): boolean {
+  const e = obj(end);
+  if (typeof e.dateTime === 'string') {
+    const at = Date.parse(e.dateTime);
+    return Number.isFinite(at) && at > now;
+  }
+  if (typeof e.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date)) {
+    const midnight = Date.parse(`${e.date}T00:00:00Z`);
+    return Number.isFinite(midnight) && midnight - EARLIEST_ZONE_MS > now;
+  }
+  return false;
+}
+
 /**
  * Delete an event the person made and organises, without attendees. Reads the full event first and refuses, without
  * deleting: an event with attendees (it was sent; cancel it instead), one whose attendees Google left out
  * (attendeesOmitted), one the person did not both create and organise (creator.self and organizer.self must be
  * given and true), a recurring event or one occurrence of it (past occurrences are history), an event of another
  * type than `default` (focus time, out of office, working location, from Gmail; the type must be given), and one
- * that is already cancelled. Sent with sendUpdates=none. Google Calendar keeps a deleted event in the calendar's
+ * that is already cancelled, one with a meeting link (hangoutLink or conferenceData), and one that has ended or
+ * whose end is not given (a held event is history). Sent with sendUpdates=none. Google Calendar keeps a deleted event in the calendar's
  * trash for 30 days.
  */
 export async function deleteEvent(client: UpstreamClient, input: { calendarId?: string; eventId: string }): Promise<unknown> {
@@ -202,6 +224,12 @@ export async function deleteEvent(client: UpstreamClient, input: { calendarId?: 
   }
   if (event.recurringEventId !== undefined || event.recurrence !== undefined) {
     throw new Error('Refused: a recurring event, or one occurrence of it, is not deleted here; its past occurrences are history. Nothing was deleted.');
+  }
+  if (event.hangoutLink !== undefined || event.conferenceData !== undefined) {
+    throw new Error('Refused: the event has a meeting link, which may have been shared. Nothing was deleted.');
+  }
+  if (!endsInFuture(event.end)) {
+    throw new Error('Refused: the event has been held, or its end is not given; a held event is history. Nothing was deleted.');
   }
   if (event.eventType !== 'default') {
     throw new Error('Refused: only an ordinary event is deleted here (not focus time, out of office, a working location or one from Gmail). Nothing was deleted.');

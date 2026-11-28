@@ -231,7 +231,7 @@ function deleteAnswer(url: string, method: string): unknown {
   const path = new URL(url).pathname;
   if (method !== 'GET') return {};
   if (path.endsWith('/events/ev1')) {
-    return { id: 'ev1', status: 'confirmed', eventType: 'default', creator: { self: true }, organizer: { self: true } };
+    return { id: 'ev1', status: 'confirmed', eventType: 'default', creator: { self: true }, organizer: { self: true }, end: { dateTime: '2099-01-02T10:00:00Z' } };
   }
   if (path.endsWith('/tasks/t1')) return { id: 't1', status: 'needsAction' };
   if (path.endsWith('/tasks')) return { items: [] };

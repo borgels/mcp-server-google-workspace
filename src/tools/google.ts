@@ -469,7 +469,7 @@ export const GOOGLE_WORKSPACE_TOOLS: ToolDefinition[] = [
     name: 'google_delete_event',
     title: 'Delete event without attendees (Google Workspace)',
     description:
-      "Delete an event the person made and organises, without attendees. Reads it first and refuses an event with attendees (it was sent; cancel it with update_event or in Google Calendar instead), one the person did not make, a recurring event or one occurrence of it, focus time, out of office, a working location or an event from Gmail, and a cancelled one. Sent with sendUpdates=none. Google Calendar keeps a deleted event in the calendar's trash for 30 days.",
+      "Delete an event the person made and organises, without attendees. Reads it first and refuses an event with attendees (it was sent; cancel it with update_event or in Google Calendar instead), one the person did not make, a recurring event or one occurrence of it, focus time, out of office, a working location or an event from Gmail, an event with a meeting link, one that has been held or whose end is not given (a held event is history), and a cancelled one. Sent with sendUpdates=none. Google Calendar keeps a deleted event in the calendar's trash for 30 days.",
     inputShape: { calendarId: optionalCalendar, eventId: eventIdSchema.describe('The event id from list_events.') },
     annotations: DELETE_TOOL_ANNOTATIONS,
     returnsUpstreamContent: true,
@@ -517,7 +517,7 @@ export const GOOGLE_WORKSPACE_TOOLS: ToolDefinition[] = [
   defineTool({
     name: 'google_delete_sheet_rows',
     title: 'Delete rows of a sheet (Google Workspace)',
-    description: `Delete whole rows of a sheet, firstRow to lastRow (counted from 1, at most ${MAX_DELETE_ROWS}); the rows below move up. The answer has the rows' values before (before), so they can be put back, and the spreadsheet's version history keeps them too. Nothing else in the spreadsheet changes.`,
+    description: `Delete whole rows of a sheet, firstRow to lastRow (counted from 1, at most ${MAX_DELETE_ROWS}); the rows are chosen by their numbers as they are when the call runs, so read them first; the rows below move up. The answer has the rows' values before (before; formulas as formulas), so they can be put back, and the spreadsheet's version history keeps them too. Nothing else in the spreadsheet changes.`,
     inputShape: {
       spreadsheet: fileSchema('spreadsheets'),
       sheet: lineSchema(200).describe('The name of the sheet (tab), from get_spreadsheet.'),

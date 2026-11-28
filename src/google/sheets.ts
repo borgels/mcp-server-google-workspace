@@ -156,8 +156,9 @@ function quotedSheet(title: string): string {
 }
 
 /**
- * Delete whole rows of a sheet (1-based, firstRow to lastRow, at most 500). Reads the sheet's id and the rows' values
- * first, and answers with those values (before), so they can be put back. The spreadsheet's version history in
+ * Delete whole rows of a sheet (1-based, firstRow to lastRow, at most 500), chosen by their numbers as they are when
+ * the call runs. Reads the sheet's id and the rows' values (formulas as formulas) first, and answers with those values
+ * (before), so they can be put back. The spreadsheet's version history in
  * Google Sheets also keeps them. The request is one batchUpdate with a single deleteDimension the server builds;
  * nothing else in the spreadsheet changes. Refuses a sheet that is not found.
  */
@@ -172,7 +173,10 @@ export async function deleteSheetRows(
   const sheet = arr(meta.sheets).map(entry => obj(obj(entry).properties)).find(props => props.title === input.sheet);
   if (!sheet || typeof sheet.sheetId !== 'number') throw new Error('The sheet was not found in the spreadsheet. Nothing was deleted.');
   const range = `${quotedSheet(input.sheet)}!${input.firstRow}:${input.lastRow}`;
-  const read = obj(await client.get('sheets', `/spreadsheets/${id}/values/${rangePath(range)}`, { majorDimension: 'ROWS' }));
+  // FORMULA: a cell with a formula comes back as the formula, so putting the rows back restores it.
+  const read = obj(
+    await client.get('sheets', `/spreadsheets/${id}/values/${rangePath(range)}`, { majorDimension: 'ROWS', valueRenderOption: 'FORMULA' }),
+  );
   const before = rowsOf(read.values);
   await client.post('sheets', `/spreadsheets/${id}:batchUpdate`, {
     requests: [
