@@ -13,15 +13,15 @@ import { TOKEN_URL, tokenAnswer } from './helpers.js';
 
 /** Made-up, vendor-like secrets that our own texts share nothing with, and a second set for a second instance. */
 const SECRETS = {
-  clientSecret: 'Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU',
-  refreshToken: 'Hd3Lc8yRn4TbWm9Kv2Xp7qZUeQ1sGf6J',
-  accessToken: 'Wm4Tb9Kv2Xp7qZUeHd3Lc8yRn1sGf6JQ',
+  clientSecret: 'Zq7pX2vK9mWb4TnR8yLc3HdJ6fGs1QeU', // gitleaks:allow
+  refreshToken: 'Hd3Lc8yRn4TbWm9Kv2Xp7qZUeQ1sGf6J', // gitleaks:allow
+  accessToken: 'Wm4Tb9Kv2Xp7qZUeHd3Lc8yRn1sGf6JQ', // gitleaks:allow
   rotated: 'Kv2Xp7qZUeQ1sGf6JHd3Lc8yRn4TbWm9',
 };
 const OTHER = {
-  clientSecret: 'Yc6Nd1qVw5Lr8Ft3Bp0Mk7Sj2Hg9Xz4A',
-  refreshToken: 'Bp0Mk7Sj2Hg9Xz4AYc6Nd1qVw5Lr8Ft3',
-  accessToken: 'Lr8Ft3Bp0Mk7Sj2Hg9Xz4AYc6Nd1qVw5',
+  clientSecret: 'Yc6Nd1qVw5Lr8Ft3Bp0Mk7Sj2Hg9Xz4A', // gitleaks:allow
+  refreshToken: 'Bp0Mk7Sj2Hg9Xz4AYc6Nd1qVw5Lr8Ft3', // gitleaks:allow
+  accessToken: 'Lr8Ft3Bp0Mk7Sj2Hg9Xz4AYc6Nd1qVw5', // gitleaks:allow
   rotated: 'Sj2Hg9Xz4AYc6Nd1qVw5Lr8Ft3Bp0Mk7',
 };
 type Secrets = typeof SECRETS;
