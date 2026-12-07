@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.1
+
+- Redaction of answers: only whole secrets and their encoded forms (as they
+  are, URL-encoded, JSON-escaped) are removed from what goes back to the
+  caller: results, their data and error texts. This holds for every secret of
+  an instance: the client secret, the refresh token, the access token Google
+  gives and a refresh token Google rotates. The system's data is otherwise
+  passed on as it came, and a result is withheld only when it still holds a
+  whole secret. Pieces of a secret are redacted only in audit records, log
+  lines and construction errors (`SecretRedactor.forRecords`), and a new
+  token is still checked by piece against the server's own fixed texts.
+- `SecretRedactor.addDerived`: a value derived from a secret and something
+  that is not secret (base64 of `id:secret`, say) is matched whole only. When
+  an expired access token is let go (`removeSecret`), the rest is rebuilt as
+  it was added.
+- When one secret contains another, the longer one is replaced first.
+- New `test/gateway-whole-secret.test.ts`.
+
 ## 0.6.0
 
 - Four delete tools, annotated destructive (`riskLevel: 'destructive'`), each
