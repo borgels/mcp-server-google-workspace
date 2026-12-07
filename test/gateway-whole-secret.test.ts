@@ -4,9 +4,11 @@
 // each secret an instance has: the client secret, the refresh token, the access token Google gives, and a refresh
 // token Google rotates. The whole secret, in each of its forms, is still removed, and audit records still have every
 // piece of it redacted.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FRAGMENT_LENGTH, redactDeep, SecretRedactor } from '../src/errors.js';
 import { createGoogleGateway } from '../src/gateway.js';
+import { writeAuditEvent } from '../src/google/audit.js';
+import { resolveInstancePolicy, runInCallScope } from '../src/google/policy.js';
 import { TOKEN_URL, tokenAnswer } from './helpers.js';
 
 /** Made-up, vendor-like secrets that our own texts share nothing with, and a second set for a second instance. */
@@ -149,6 +151,32 @@ describe('audit records', () => {
     const written = JSON.stringify(records);
     expect(written).toContain(MARKER);
     expect(pieces(secret).filter(part => written.includes(part))).toEqual([]);
+  });
+
+  it('gives the tool back in the error of a refused write with the whole secret removed only', async () => {
+    const secret = SECRETS.clientSecret;
+    const piece = secret.slice(4, 12);
+    const redactor = new SecretRedactor().addSecret(secret);
+    const policy = resolveInstancePolicy(
+      {
+        audit: () => {
+          throw new Error('sink is down');
+        },
+      },
+      [],
+    );
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    let message = '';
+    try {
+      await runInCallScope({ policy, redactor }, () =>
+        writeAuditEvent({ requestId: 'r1', tool: `get_${piece}_${secret}`, action: 'start' }, { required: true }),
+      );
+    } catch (error) {
+      message = (error as Error).message;
+    } finally {
+      stderr.mockRestore();
+    }
+    expect(message).toBe(`Audit log is not writable on this instance; get_${piece}_${MARKER} was not run.`);
   });
 });
 
