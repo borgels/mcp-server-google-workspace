@@ -42,20 +42,21 @@ function stub(key: string): typeof fetch {
 }
 
 describe('the threat model, through callTool', () => {
-  it('redacts a numeric key and its pieces in numbers, and the result stays valid JSON', async () => {
+  it('redacts a numeric key in numbers (a piece of it only in records), and the result stays valid JSON', async () => {
     const key = '1234567890123456';
     const records: unknown[] = [];
     const gw = createGoogleGateway({ ...APP, refreshToken: key, fetchImpl: stub(key), maxAttempts: 1, policy: { audit: r => void records.push(r) } });
     const result = await gw.callTool('read_range', { spreadsheet: SHEET, range: 'numbers' });
     expect(result.isError, JSON.stringify(result.content)).toBeUndefined();
+    // The number that is only a piece of the key is passed on as it came.
     expect(result.structuredContent).toEqual({
       range: 'A1:C2',
-      values: [['‹redacted›', '‹redacted›', '‹redacted›'], [true, 3]],
+      values: [['‹redacted›', 234567, '‹redacted›'], [true, 3]],
       rowCount: 2,
     });
     const serialised = JSON.stringify(result);
     expect(JSON.parse(serialised)).toEqual(result);
-    expect(serialised).not.toMatch(/234567|12345678/);
+    expect(serialised).not.toContain(key);
     expect(JSON.stringify(records)).not.toMatch(/234567|12345678/);
   });
 

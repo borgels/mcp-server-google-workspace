@@ -247,13 +247,15 @@ export function createGoogleGateway(options: GoogleGatewayOptions) {
     const refreshToken = admittedSecret(options, 'refreshToken');
     if (refreshToken === clientSecret) throw new ConfigError(refusal());
     const credentials: GoogleCredentials = { clientId: requiredClientId(options), clientSecret, refreshToken };
+    // Our own fixed texts, the tool list and a construction error are checked by piece (forRecords): none of them
+    // holds text from a caller or from the system.
     // The fixed outputs of the sink check (src/fallbacks.ts) must hold no piece of a secret.
-    if (leaksSecret(fixedOutputs(), guard)) {
+    if (leaksSecret(fixedOutputs(), guard.forRecords)) {
       throw new ConfigError(refusal());
     }
     const gateway = buildGateway(options, credentials);
     // The tool list leaves the gateway as it is: a secret that shares a piece with it is refused.
-    if (leaksSecret(gateway.tools, guard)) {
+    if (leaksSecret(gateway.tools, guard.forRecords)) {
       throw new ConfigError(refusal());
     }
     return gateway;
@@ -261,12 +263,12 @@ export function createGoogleGateway(options: GoogleGatewayOptions) {
     const raw = error instanceof Error ? error.message : String(error);
     // Redacted, then checked whole as the very last step: a message that still holds a piece of a secret becomes the
     // fixed refusal.
-    let message = guard.redact(raw);
-    if (leaksSecret(message, guard)) message = refusal();
+    let message = guard.forRecords.redact(raw);
+    if (leaksSecret(message, guard.forRecords)) message = refusal();
     // A fresh error in final form (src/key-admission.ts, sealedError): no cause, a stack without frames, and name,
     // message and stack masked against every secret. Then the sink check on the finished object.
     const final = sealedError(error instanceof ConfigError ? new ConfigError(message) : new Error(message), ...secrets);
-    if (leaksSecret(final, guard)) {
+    if (leaksSecret(final, guard.forRecords)) {
       throw sealedError(new ConfigError(refusal()), ...secrets);
     }
     throw final;
@@ -288,10 +290,10 @@ function buildGateway(options: GoogleGatewayOptions, credentials: GoogleCredenti
     credentialEnv: {},
     // A token Google gives later passes the same admission as the host's secrets: the corpus filter, and no piece
     // shared with the fixed fallbacks or the tool list, so the sink check's fallback never holds a piece of it.
+    // Checked by piece (forRecords): these are our own fixed texts, not text from a caller or from the system.
     admitToken: token => {
       if (!admitsKey(token)) return false;
-      const own = new SecretRedactor();
-      own.addSecret(token);
+      const own = new SecretRedactor().addSecret(token).forRecords;
       return !leaksSecret(fixedOutputs(), own) && !leaksSecret(googleGatewayTools, own);
     },
   });
@@ -307,10 +309,13 @@ function buildGateway(options: GoogleGatewayOptions, credentials: GoogleCredenti
       // The whole result, text and data (keys included, numbers by their string form), with this instance's secrets
       // redacted: upstream data can echo the key, and so can an error. Redacted first, as data and depth-limited, and
       // only then copied as JSON, so no key is serialised and no deep value can exhaust the stack.
+      // Only a whole secret (as it is, URL-encoded or JSON-escaped) is matched here, never a piece of one: the
+      // system's data is passed on as it came, and a text that only shares some characters with a secret is ordinary
+      // data. Pieces are redacted in audit records only (SecretRedactor.forRecords).
       return underPolicy(() =>
         runCall(toolName, input, context).then(
           // A second pass covers what the first one inserted (the depth placeholder). Then the sink check, as the very
-          // last step: a result that holds a piece of the key anywhere, outer fields included, is withheld whole.
+          // last step: a result that still holds a whole secret anywhere, outer fields included, is withheld whole.
           result => {
             // The data also goes into the text, built from this final, redacted copy, so the sink check covers it.
             const final = withDataInText(
