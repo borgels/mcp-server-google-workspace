@@ -28,7 +28,7 @@ afterEach(() => {
 
 /** Placeholder credentials, built at runtime: long enough to be redacted by value. */
 const fakeKey = (label: string) => `${label}-${'x'.repeat(12)}`;
-// Keys with no piece of six characters in common: the redactor also removes any such piece of its own key.
+// Keys with no piece of six characters in common: an audit record also has any such piece of its own key redacted.
 const KEY_A = 'alpha-0123456789-kq';
 const KEY_B = 'bravo-zyxwvutsrq-MP';
 const ENV_KEY = 'envkey-ABCDEFGHIJ-77';

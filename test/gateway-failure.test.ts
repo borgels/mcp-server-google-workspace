@@ -132,15 +132,24 @@ describe('gateway error results', () => {
     }
   });
 
-  it('drop a request id that holds a piece of the key', async () => {
-    // The refresh token's own hex-looking piece as the id: redaction changes it, and the changed value is no id.
+  it('drop a request id that holds the key', async () => {
+    // The refresh token itself, in the form of an id: redaction changes it, and the changed value is no id.
+    const refreshToken = 'deadbeef00112233aabbccdd';
+    const result = await gatewayAnswering(500, { 'x-request-id': refreshToken }, {}, refreshToken).callTool('get_event', {
+      eventId: 'e1',
+    });
+    expect(result.isError).toBe(true);
+    expect(result.failure).toEqual({ httpStatus: 500 });
+    expect(JSON.stringify(result)).not.toContain(refreshToken);
+  });
+
+  it('keep a request id that only shares a piece with the key', async () => {
     const result = await gatewayAnswering(500, { 'x-request-id': 'deadbeef00112233' }, {}, 'rt-deadbeef00112233-Hv7Qm2Lx9P').callTool(
       'get_event',
       { eventId: 'e1' },
     );
     expect(result.isError).toBe(true);
-    expect(result.failure).toEqual({ httpStatus: 500 });
-    expect(JSON.stringify(result)).not.toContain('deadbeef0011');
+    expect(result.failure).toEqual({ httpStatus: 500, requestId: 'deadbeef00112233' });
   });
 
   it('have no metadata when the cause is not the upstream API', async () => {
