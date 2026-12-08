@@ -1,4 +1,4 @@
-// What goes back to the caller is matched against whole secrets only (README, "Threat model"). The system's data is
+// What goes back to the caller is matched against whole secrets only (docs/security.md, "Threat model"). The system's data is
 // passed on as it came: a text that only shares some characters with a secret is ordinary data, so nothing in it is
 // replaced and nothing is withheld, and the answer is the same whatever the secrets of the instance. That holds for
 // each secret an instance has: the client secret, the refresh token, the access token Google gives, and a refresh
