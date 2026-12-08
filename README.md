@@ -92,7 +92,7 @@ Add `GOOGLE_WORKSPACE_ENABLE_WRITES=true` to allow changes. A Docker image that 
 
 - Every caller acts as the one Google account whose refresh token is configured. Connect an account with no more access than the callers should have, and put per-user access control in a gateway in front of the server.
 - Tokens are sent only to Google's own addresses, and are redacted from errors, logs, the audit log and every result.
-- Text from Google (event descriptions, cells, documents) is treated as data, not as instructions.
+- Text from Google (event descriptions, cells, documents) can be written by anyone with access to it, so treat it as untrusted input.
 - Calendars, contacts and documents contain personal data, which reaches the language model your client uses.
 
 The security model and threat model are in [docs/security.md](docs/security.md). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
